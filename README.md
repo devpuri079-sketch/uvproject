@@ -1,26 +1,23 @@
 # uvproject
 
-担当者の入力と外部マスタを検証・加工し、処理結果をJSONアーカイブに保存するCLIです。
-プレゼンテーション、アプリケーション、インフラストラクチャの3層に分離しています。
-
-## 実行
+3層アーキテクチャを学ぶための最小限の挨拶CLIサンプルです。
 
 ```bash
-uv run python -m uvproject \
-  --operator "山田太郎" \
-  --case-code ABC123 \
-  --target-date 2026-12-06 \
-  --priority normal
+uv run python -m uvproject --name Aki
 ```
 
-各引数を省略すると対話形式で入力します。外部マスタは
-[samples/master.json](samples/master.json) から読み込み、結果は `output/` に保存します。
-マスタJSONには `department_code`、`id_prefix`、`threshold` を指定してください。
+`--name` を省略すると、対話形式で名前を入力できます。表示例:
 
-`urgent` は基準しきい値50以上が必要です。また、案件コードが `NG` で始まる場合は
-処理できません。
+```text
+こんにちは、Akiさん！
+```
 
-## テストと品質チェック
+プレゼンテーション層が入力を受け取り、アプリケーション層のユースケースを呼び出します。
+ユースケースは `application/ports.py` のインターフェースを通じて挨拶テンプレートを取得し、
+インフラストラクチャ層が設定値を提供します。層間のデータ型は `schemas/`、共有設定は
+`constants/settings.py` にあります。
+
+## チェック
 
 ```bash
 uv run ruff check .
