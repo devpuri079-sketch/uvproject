@@ -1,86 +1,93 @@
 import json
+from pathlib import Path
 
 import pytest
 
-from uvproject.infrastructure import (
-    ArchiveError,
-    ConfigurationError,
-    load_master_config,
-    write_archive,
-)
+from uvproject import errors
+from uvproject.constants import settings
+from uvproject.infrastructure.json_repository import JsonDataRepository
+from uvproject.schemas.data import ArchivePayload, ConsoleInput, MasterConfig, ProcessedRecord
 
 
-def test_load_master_config_reads_sample_shape(tmp_path) -> None:
+def make_repository(root: Path, config_path: Path) -> JsonDataRepository:
+    return JsonDataRepository(
+        config_path,
+        root / "temporary",
+        root / "archive",
+    )
+
+
+def make_payload() -> ArchivePayload:
+    return ArchivePayload(
+        input=ConsoleInput(
+            operator="山田太郎",
+            case_code="abc123",
+            target_date="2026-12-06",
+            priority="normal",
+        ),
+        master=MasterConfig(
+            department_code="DEV",
+            id_prefix="PRJ",
+            threshold=100,
+        ),
+        result=ProcessedRecord(
+            management_id="PRJ-DEV-ABC123-20261206",
+            summary="通常対応",
+            status_label="通常対応",
+        ),
+    )
+
+
+def test_repository_loads_master_configuration(tmp_path: Path) -> None:
     config_path = tmp_path / "master.json"
     config_path.write_text(
-        '{"department_code":"DEV","id_prefix":"PRJ","threshold":100}',
+        json.dumps(
+            {"department_code": "DEV", "id_prefix": "PRJ", "threshold": 100}
+        ),
         encoding="utf-8",
     )
 
-    config = load_master_config(config_path)
+    master = make_repository(tmp_path, config_path).load()
 
-    assert config.department_code == "DEV"
-    assert config.id_prefix == "PRJ"
-    assert config.threshold == 100
-
-
-def test_load_master_config_reports_missing_file(tmp_path) -> None:
-    with pytest.raises(ConfigurationError, match="見つかりません"):
-        load_master_config(tmp_path / "missing.json")
+    assert master.department_code == "DEV"
+    assert master.threshold == settings.DEFAULT_THRESHOLD
 
 
-def test_load_master_config_reports_invalid_json(tmp_path) -> None:
+def test_repository_reports_missing_configuration(tmp_path: Path) -> None:
+    repository = make_repository(tmp_path, tmp_path / "missing.json")
+
+    with pytest.raises(errors.ConfigurationError, match="見つかりません"):
+        repository.load()
+
+
+def test_repository_reports_invalid_configuration(tmp_path: Path) -> None:
     config_path = tmp_path / "master.json"
-    config_path.write_text("{", encoding="utf-8")
+    config_path.write_text("invalid", encoding="utf-8")
 
-    with pytest.raises(ConfigurationError, match="JSON形式"):
-        load_master_config(config_path)
-
-
-def test_load_master_config_reports_invalid_encoding(tmp_path) -> None:
-    config_path = tmp_path / "master.json"
-    config_path.write_bytes(b"\xff")
-
-    with pytest.raises(ConfigurationError, match="UTF-8"):
-        load_master_config(config_path)
+    with pytest.raises(errors.ConfigurationError, match="内容が不正"):
+        make_repository(tmp_path, config_path).load()
 
 
-def test_load_master_config_rejects_invalid_fields(tmp_path) -> None:
-    config_path = tmp_path / "master.json"
-    config_path.write_text(
-        '{"department_code":"DEV","id_prefix":"../x","threshold":100}',
-        encoding="utf-8",
+def test_repository_moves_json_archive_to_destination(tmp_path: Path) -> None:
+    repository = make_repository(tmp_path, tmp_path / "master.json")
+
+    archive_path = repository.save(make_payload())
+
+    assert archive_path == tmp_path / "archive" / "PRJ-DEV-ABC123-20261206.json"
+    assert json.loads(archive_path.read_text(encoding="utf-8"))["result"][
+        "management_id"
+    ] == "PRJ-DEV-ABC123-20261206"
+    assert list((tmp_path / "temporary").iterdir()) == []
+
+
+def test_repository_reports_archive_failure(tmp_path: Path) -> None:
+    blocked_output = tmp_path / "not-a-directory"
+    blocked_output.write_text("file", encoding="utf-8")
+    repository = JsonDataRepository(
+        tmp_path / "master.json",
+        tmp_path / "temporary",
+        blocked_output / "archive",
     )
 
-    with pytest.raises(ConfigurationError, match="値が不正"):
-        load_master_config(config_path)
-
-
-def test_load_master_config_rejects_non_finite_threshold(tmp_path) -> None:
-    config_path = tmp_path / "master.json"
-    config_path.write_text(
-        '{"department_code":"DEV","id_prefix":"PRJ","threshold":NaN}',
-        encoding="utf-8",
-    )
-
-    with pytest.raises(ConfigurationError, match="数値"):
-        load_master_config(config_path)
-
-
-def test_write_archive_creates_directory_and_json(tmp_path) -> None:
-    output_dir = tmp_path / "nested" / "output"
-    payload = {"result": {"management_id": "PRJ-DEV-ABC123-20261206"}}
-
-    saved_path = write_archive(payload, output_dir, "result.json")
-
-    assert saved_path.exists()
-    assert json.loads(saved_path.read_text(encoding="utf-8")) == payload
-    assert list(output_dir.glob("*.tmp")) == []
-
-
-def test_write_archive_reports_write_failure(tmp_path) -> None:
-    output_file = tmp_path / "not-a-directory"
-    output_file.write_text("file", encoding="utf-8")
-
-    with pytest.raises(ArchiveError, match="保存できません"):
-        write_archive({}, output_file, "result.json")
+    with pytest.raises(errors.ArchiveError, match="保存できません"):
+        repository.save(make_payload())

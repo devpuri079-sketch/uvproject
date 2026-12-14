@@ -1,76 +1,112 @@
-from datetime import date
+from pathlib import Path
 
 import pytest
 
-from uvproject.application import (
-    BusinessRuleError,
-    create_archive_payload,
-    process,
-)
-from uvproject.models import InputValidationError, MasterConfig, UserInput
+from uvproject import errors
+from uvproject.application.service import ProcessBusinessData
+from uvproject.schemas.data import ArchivePayload, ConsoleInput, MasterConfig
 
 
-def make_input(
-    case_code: str = "abc123", priority: str = "normal"
-) -> UserInput:
-    return UserInput.create("山田太郎", case_code, "2026-12-06", priority)
+class StaticMasterRepository:
+    def __init__(self, master: MasterConfig) -> None:
+        self.master = master
+
+    def load(self) -> MasterConfig:
+        return self.master
 
 
-def make_master(threshold: int = 100) -> MasterConfig:
-    return MasterConfig.create("dev", "prj", threshold)
+class CapturingArchiveRepository:
+    def __init__(self) -> None:
+        self.payload: ArchivePayload | None = None
+
+    def save(self, payload: ArchivePayload) -> Path:
+        self.payload = payload
+        return Path("result.json")
 
 
-def test_process_normalizes_data_and_creates_summary() -> None:
-    record = process(make_input(), make_master())
-
-    assert record.management_id == "PRJ-DEV-ABC123-20261206"
-    assert record.status_label == "通常対応"
-    assert "山田太郎" in record.summary
-    assert "通常対応" in record.summary
-
-
-def test_process_allows_urgent_at_minimum_threshold() -> None:
-    record = process(make_input(priority="urgent"), make_master(threshold=50))
-
-    assert record.status_label == "至急対応"
+def build_input(case_code: str = "abc123", priority: str = "normal") -> ConsoleInput:
+    return ConsoleInput(
+        operator="山田太郎",
+        case_code=case_code,
+        target_date="2026-12-06",
+        priority=priority,
+    )
 
 
-def test_process_rejects_urgent_below_threshold() -> None:
-    with pytest.raises(BusinessRuleError, match="しきい値"):
-        process(make_input(priority="urgent"), make_master(threshold=49))
+def build_master(threshold: float = 100) -> MasterConfig:
+    return MasterConfig(
+        department_code="DEV",
+        id_prefix="PRJ",
+        threshold=threshold,
+    )
 
 
-def test_process_rejects_forbidden_case_prefix_case_insensitively() -> None:
-    with pytest.raises(BusinessRuleError, match="禁止プレフィックス"):
-        process(make_input(case_code="test001"), make_master())
+def build_use_case(
+    threshold: float = 100,
+) -> tuple[ProcessBusinessData, CapturingArchiveRepository]:
+    archive_repository = CapturingArchiveRepository()
+    use_case = ProcessBusinessData(
+        StaticMasterRepository(build_master(threshold)),
+        archive_repository,
+    )
+    return use_case, archive_repository
 
 
-def test_archive_payload_contains_input_master_and_result() -> None:
-    user_input = make_input()
-    master = make_master()
-    record = process(user_input, master)
+def test_process_business_data_normalizes_and_archives() -> None:
+    use_case, archive_repository = build_use_case()
 
-    payload = create_archive_payload(user_input, master, record)
+    result = use_case.execute(build_input())
 
-    assert payload["input"]["target_date"] == "2026-12-06"
-    assert payload["master"]["threshold"] == 100
-    assert payload["result"]["management_id"] == record.management_id
+    assert result.record.management_id == "PRJ-DEV-ABC123-20261206"
+    assert result.record.status_label == "通常対応"
+    assert result.archive_path == "result.json"
+    assert archive_repository.payload is not None
+    assert archive_repository.payload.input.operator == "山田太郎"
+
+
+def test_process_business_data_accepts_urgent_at_threshold() -> None:
+    use_case, _ = build_use_case(threshold=50)
+
+    result = use_case.execute(build_input(priority="urgent"))
+
+    assert result.record.status_label == "至急対応"
+
+
+def test_process_business_data_rejects_urgent_below_threshold() -> None:
+    use_case, archive_repository = build_use_case(threshold=49)
+
+    with pytest.raises(errors.BusinessRuleError, match="至急案件"):
+        use_case.execute(build_input(priority="urgent"))
+
+    assert archive_repository.payload is None
+
+
+def test_process_business_data_rejects_forbidden_case_code() -> None:
+    use_case, archive_repository = build_use_case()
+
+    with pytest.raises(errors.BusinessRuleError, match="禁止プレフィックス"):
+        use_case.execute(build_input(case_code="ng999"))
+
+    assert archive_repository.payload is None
 
 
 @pytest.mark.parametrize(
-    ("case_code", "target_date", "priority"),
+    ("field", "value"),
     [
-        ("bad-code!", "2026-12-06", "normal"),
-        ("ABC123", "2026-02-30", "normal"),
-        ("ABC123", "2026-12-06", "invalid"),
+        ("operator", " "),
+        ("case_code", "BAD-CODE"),
+        ("target_date", "2026-02-30"),
+        ("priority", "later"),
     ],
 )
-def test_user_input_rejects_invalid_values(
-    case_code: str, target_date: str, priority: str
-) -> None:
-    with pytest.raises(InputValidationError):
-        UserInput.create("担当者", case_code, target_date, priority)
+def test_console_input_rejects_invalid_values(field: str, value: str) -> None:
+    values = {
+        "operator": "担当者",
+        "case_code": "CASE1",
+        "target_date": "2026-12-06",
+        "priority": "normal",
+    }
+    values[field] = value
 
-
-def test_user_input_parses_date() -> None:
-    assert make_input().target_date == date(2026, 12, 6)
+    with pytest.raises(ValueError):
+        ConsoleInput(**values)

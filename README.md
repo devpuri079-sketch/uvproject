@@ -1,6 +1,7 @@
 # uvproject
 
-業務データを検証・加工し、結果をJSONアーカイブとして保存するCLIツールです。
+担当者の入力と外部マスタを検証・加工し、処理結果をJSONアーカイブに保存するCLIです。
+プレゼンテーション、アプリケーション、インフラストラクチャの3層に分離しています。
 
 ## 実行
 
@@ -12,16 +13,17 @@ uv run python -m uvproject \
   --priority normal
 ```
 
-各業務データ引数を省略すると、対話形式で入力できます。外部マスタの既定値は
-[samples/master.json](samples/master.json) です。保存先は `output/` で、必要に応じて
-`--config` と `--output-dir` で変更できます。
+各引数を省略すると対話形式で入力します。外部マスタは
+[samples/master.json](samples/master.json) から読み込み、結果は `output/` に保存します。
+マスタJSONには `department_code`、`id_prefix`、`threshold` を指定してください。
 
-マスタJSONには `department_code`、`id_prefix`、`threshold` を指定します。
-`urgent` を指定する場合、しきい値は50以上である必要があります。案件コードが
-`TEST` で始まる場合は処理できません。
+`urgent` は基準しきい値50以上が必要です。また、案件コードが `NG` で始まる場合は
+処理できません。
 
-## テスト
+## テストと品質チェック
 
 ```bash
+uv run ruff check .
+uv run lint-imports
 uv run pytest
 ```

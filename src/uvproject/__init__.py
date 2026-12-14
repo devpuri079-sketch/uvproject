@@ -1,3 +1,3 @@
-"""Business data integration and processing CLI."""
+"""業務データ統合・加工CLI."""
 
 __version__ = "0.1.0"
