@@ -4,7 +4,10 @@ version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["requests"]
+dependencies = [
+    "pydantic>=2.14.4",
+    "requests",
+]
 
 
 [build-system]
@@ -13,6 +16,35 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "import-linter>=2.17",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "I", # 基本ルール
+    "ANN",         # 型ヒント必須化
+    "PTH",         # pathlib強制（文字列パス操作を禁止）
+    "PLR2004",     # マジックバリュー検知
+    "S108",        # /tmp 等のパス直書き検知
+    "TRY003",      # 例外メッセージの直書き禁止
+    "PGH004",      # 無差別な # noqa 禁止（ズル防止）
+    "RUF100",      # 未使用の # noqa 検知
+]
+
+[tool.importlinter]
+root_package = "uvproject"
+
+[[tool.importlinter.contracts]]
+name = "3層アーキテクチャの依存方向"
+type = "layers"
+layers = [
+    "uvproject.presentation",
+    "uvproject.application",
+    "uvproject.infrastructure",
 ]
